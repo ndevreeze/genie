@@ -100,6 +100,7 @@
    [nil "--start-daemon" "Start daemon running on port"]
    [nil "--stop-daemon" "Stop daemon running on port"]
    [nil "--restart-daemon" "Restart daemon running on port"]
+   [nil "--get-daemon-opt" "Get daemon cmdline options"]
    [nil "--max-wait-daemon MAX_WAIT_SEC" "Max sec to wait for daemon to start"
     :default 60
     :parse-fn #(Integer/parseInt %)
@@ -503,7 +504,7 @@
   (debug "fs-exists:" path)
   (try
     (let [res (fs/exists? path)]
-      (debug ("result:" res))
+      (debug (str "result:" res))
       res)
     (catch Exception e
       (debug "Caught erorr:" e)
@@ -639,6 +640,13 @@
   (let [{:keys [sessions]}
         (do-admin-command admin-session {"op" "ls-sessions"})]
     sessions))
+
+(defn admin-get-daemon-opt
+  "Get daemon cmdline options given a current admin-session"
+  [admin-session]
+  (let [daemon-opt
+        (do-admin-command admin-session {"op" "get-daemon-opt"})]
+    daemon-opt))
 
 ;; use daemon function, to also show other session info such as
 ;; script, maybe also start-time.
@@ -792,16 +800,18 @@
 
 (defn admin-restart-daemon!
   "Restart the daemon process on given port."
-  [opt]
-  (admin-stop-daemon! opt)
-  (println "Wait 3 seconds...")
-  (Thread/sleep 3000)
-  (admin-start-daemon! opt))
+  [client-opt]
+  (let [admin-session (connect-nrepl client-opt)
+        daemon-opt (admin-get-daemon-opt admin-session)]
+    (admin-stop-daemon! client-opt)
+    (println "Wait 3 seconds...")
+    (Thread/sleep 3000)
+    (admin-start-daemon! daemon-opt)))
 
 (defn admin-command!
   "Perform an admin command instead of running a script"
   [{:keys [list-sessions kill-sessions start-daemon
-           stop-daemon restart-daemon] :as opt} _args]
+           stop-daemon restart-daemon get-daemon-opt] :as opt} _args]
   (cond list-sessions
         (admin-list-sessions opt)
         kill-sessions
@@ -812,14 +822,16 @@
         (admin-start-daemon! opt)
         restart-daemon
         (admin-restart-daemon! opt)
+        get-daemon-opt
+        (admin-get-daemon-opt opt)
         :else
         (warn "Unknown admin command: " opt)))
 
 (defn admin-command?
   "Return true if an admin command is given as a cmdline option"
   [{:keys [list-sessions kill-sessions start-daemon
-           stop-daemon restart-daemon]}]
-  (or list-sessions kill-sessions start-daemon stop-daemon restart-daemon))
+           stop-daemon restart-daemon get-daemon-opt]}]
+  (or list-sessions kill-sessions start-daemon stop-daemon restart-daemon get-daemon-opt))
 
 (defn print-context
   "Print context vars when verbose is given"

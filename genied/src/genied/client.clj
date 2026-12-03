@@ -166,3 +166,8 @@
   (nrepl/stop-server (state/get-daemon))
   (log-daemon-info "Stopped daemon")
   (System/exit 0))
+
+(defn get-daemon-opt
+  "Get commad line options, wrt restarting daemon"
+  []
+  (state/get-daemon-opt))

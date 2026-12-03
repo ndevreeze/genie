@@ -35,7 +35,8 @@
   "Set the globally set dynamic classloader
    reset set of loaded packages"
   [opt new-val]
-  (reset! classloader {:loader new-val :dependencies #{}
+  (reset! classloader {:loader new-val
+                       :dependencies #{}
                        :deps-versions {}
                        :opt opt
                        :repos (:repos opt)}))
