@@ -597,6 +597,8 @@
   (when errors
     (println "Errors:" errors)))
 
+;; 2026-12-12: printing stacktrace not that useful, does not show
+;; which line in this script was called.
 (defn do-admin-command
   "Perform an admin command on daemon.
    Use opened session with socket, in and out streams.
@@ -604,14 +606,18 @@
   [{:keys [out in]} command
    & [{:keys [no-read]}]]
   (try
+    (debug "Writing command: " command)
     (write-bencode out command)
+    (debug "Wrote command")
     (if no-read
       (debug "Not reading response")
       (let [res (read-print-result in)]
         (debug "Status: " (str/join ", " (:status res)))
         res))
     (catch Exception e
-      (warn "Caught exception: " e))))
+      (warn "Caught exception: " e)
+      ;; (.printStackTrace e)
+      )))
 
 (defn kill-script
   "Kill the running script when a shutdown signal is received.
@@ -641,12 +647,34 @@
         (do-admin-command admin-session {"op" "ls-sessions"})]
     sessions))
 
+;; 2026-12-12: might need something similar to list-sessions, not get-sessions.
 (defn admin-get-daemon-opt
   "Get daemon cmdline options given a current admin-session"
-  [admin-session]
-  (let [daemon-opt
-        (do-admin-command admin-session {"op" "get-daemon-opt"})]
-    daemon-opt))
+  [client-opt]
+  (debug "Connecting to daemon on port:" (:port client-opt))
+  (let [admin-session (connect-nrepl client-opt)]
+    (try
+      (debug "connected admin-session:" admin-session)
+      (debug "Connected, now send list-sessions command")
+      (let [sessions
+            (-> (do-admin-command admin-session
+                                  {"op" "eval"
+                                   "code" "(genied.client/get-daemon-opt)"})
+                :value
+                edn/read-string
+                vals)
+            sessions2 (admin-get-sessions admin-session)]
+        (println "Total #sessions:" (count sessions))
+        (doseq [{:keys [session script]} sessions]
+          (println (str "[" session "] " script)))
+        (when (:verbose client-opt)
+          (println "Sessions directly from nRepl:")
+          (doseq [session sessions2]
+            (println session))))
+      (catch Exception e
+        (warn "Caught exception: " e))
+      (finally
+        (debug "finally clause in admin-list-sessions")))))
 
 ;; use daemon function, to also show other session info such as
 ;; script, maybe also start-time.
@@ -656,6 +684,7 @@
   (debug "Connecting to daemon on port:" (:port opt))
   (let [admin-session (connect-nrepl opt)]
     (try
+      (debug "connected admin-session:" admin-session)
       (debug "Connected, now send list-sessions command")
       (let [sessions
             (-> (do-admin-command admin-session
