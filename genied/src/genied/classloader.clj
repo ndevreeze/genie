@@ -135,7 +135,7 @@
     [org.apache.commons/commons-compress "1.28.0"]
     [org.apache.httpcomponents/httpclient "4.5.14"]
     [org.apache.httpcomponents/httpcore "4.4.16"]
-    [org.clojure/clojure "1.12.6"]
+    [org.clojure/clojure "1.12.8"]
     [org.clojure/tools.cli "1.4.256"]
     [org.jsoup/jsoup "1.24.1"]
     [org.slf4j/slf4j-nop "2.0.20"]
