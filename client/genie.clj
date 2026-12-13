@@ -100,7 +100,7 @@
    [nil "--start-daemon" "Start daemon running on port"]
    [nil "--stop-daemon" "Stop daemon running on port"]
    [nil "--restart-daemon" "Restart daemon running on port"]
-   [nil "--get-daemon-opt" "Get daemon cmdline options"]
+;;   [nil "--get-daemon-opt" "Get daemon cmdline options"]
    [nil "--max-wait-daemon MAX_WAIT_SEC" "Max sec to wait for daemon to start"
     :default 60
     :parse-fn #(Integer/parseInt %)
@@ -263,6 +263,17 @@
    (or (:daemon opt)
        (System/getenv "GENIE_DAEMON_DIR")
        (first-existing-dir [ "~/tools/genie"]))))
+
+(defn daemon-sh
+  "Determine install location of genied.sh startup file
+   By checking the dirs as in `daemon-dir`.
+   Return nil iff nothing found."
+  [opt]
+  (when-let [dir (daemon-dir opt)]
+    (debug "Found daemon-dir:" dir)
+    (let [genied-jar (fs/file dir "genied.sh")]
+      (when (fs/exists? genied-jar)
+        genied-jar))))
 
 (defn daemon-jar
   "Determine install location of genied jar file
@@ -648,33 +659,33 @@
     sessions))
 
 ;; 2026-12-12: might need something similar to list-sessions, not get-sessions.
-(defn admin-get-daemon-opt
-  "Get daemon cmdline options given a current admin-session"
-  [client-opt]
-  (debug "Connecting to daemon on port:" (:port client-opt))
-  (let [admin-session (connect-nrepl client-opt)]
-    (try
-      (debug "connected admin-session:" admin-session)
-      (debug "Connected, now send list-sessions command")
-      (let [sessions
-            (-> (do-admin-command admin-session
-                                  {"op" "eval"
-                                   "code" "(genied.client/get-daemon-opt)"})
-                :value
-                edn/read-string
-                vals)
-            sessions2 (admin-get-sessions admin-session)]
-        (println "Total #sessions:" (count sessions))
-        (doseq [{:keys [session script]} sessions]
-          (println (str "[" session "] " script)))
-        (when (:verbose client-opt)
-          (println "Sessions directly from nRepl:")
-          (doseq [session sessions2]
-            (println session))))
-      (catch Exception e
-        (warn "Caught exception: " e))
-      (finally
-        (debug "finally clause in admin-list-sessions")))))
+#_(defn admin-get-daemon-opt
+    "Get daemon cmdline options given a current admin-session"
+    [client-opt]
+    (debug "Connecting to daemon on port:" (:port client-opt))
+    (let [admin-session (connect-nrepl client-opt)]
+      (try
+        (debug "connected admin-session:" admin-session)
+        (debug "Connected, now send list-sessions command")
+        (let [sessions
+              (-> (do-admin-command admin-session
+                                    {"op" "eval"
+                                     "code" "(genied.client/get-daemon-opt)"})
+                  :value
+                  edn/read-string
+                  vals)
+              sessions2 (admin-get-sessions admin-session)]
+          (println "Total #sessions:" (count sessions))
+          (doseq [{:keys [session script]} sessions]
+            (println (str "[" session "] " script)))
+          (when (:verbose client-opt)
+            (println "Sessions directly from nRepl:")
+            (doseq [session sessions2]
+              (println session))))
+        (catch Exception e
+          (warn "Caught exception: " e))
+        (finally
+          (debug "finally clause in admin-list-sessions")))))
 
 ;; use daemon function, to also show other session info such as
 ;; script, maybe also start-time.
@@ -770,16 +781,20 @@
 
 (defn genied-command
   "Create command to start genied.
-   Based on java-bin and genied-jar.
-   Or failing that, Leiningen.
+   1) Based on genied.sh
+   2) Based on java-bin and genied-jar.
+   3) Or failing that, Leiningen.
    Return vector of command and process options (cwd to use).
    Also set :inherit true to see the daemon starting, but this
    does not seem to work.
    If client is started with verbose, so will daemon.
    Return nil iff no suitable command found"
-  [opt java-bin genied-jar]
+  [opt genied-sh java-bin genied-jar]
   ;; fs/exists? throws on nil, so check.
-  (cond (and java-bin genied-jar (fs/exists? genied-jar))
+  (cond genied-sh
+        [[genied-sh]
+         {:dir (str (fs/parent genied-sh))}]
+        (and java-bin genied-jar (fs/exists? genied-jar))
         ;; nil/empty options (wrt verbose) should be last, stops named
         ;; parameter processing.
         [[java-bin '-jar genied-jar '-p (:port opt) (when *verbose* '-v)]
@@ -791,6 +806,30 @@
           :inherit true}]
         :else
         [nil nil]))
+
+#_(defn genied-command
+    "Create command to start genied.
+   Based on java-bin and genied-jar.
+   Or failing that, Leiningen.
+   Return vector of command and process options (cwd to use).
+   Also set :inherit true to see the daemon starting, but this
+   does not seem to work.
+   If client is started with verbose, so will daemon.
+   Return nil iff no suitable command found"
+    [opt java-bin genied-jar]
+    ;; fs/exists? throws on nil, so check.
+    (cond (and java-bin genied-jar (fs/exists? genied-jar))
+          ;; nil/empty options (wrt verbose) should be last, stops named
+          ;; parameter processing.
+          [[java-bin '-jar genied-jar '-p (:port opt) (when *verbose* '-v)]
+           {:dir (str (fs/parent genied-jar))}]
+          (find-in-path ["lein"])
+          [[(find-in-path ["lein"]) 'run
+            '-- (if *verbose* '-v "") '-p (:port opt)]
+           {:dir (str (normalized (fs/file *file* ".." ".." "genied")))
+            :inherit true}]
+          :else
+          [nil nil]))
 
 ;; TODO - check if process already started. Although starting twice
 ;; does not seem harmful: (process) returns quickly, old process still
@@ -808,8 +847,9 @@
              "If this fails, try starting the Genie daemon manually.")
     (debug "Running with -v might result in long log-waits in daemon-startup"))
   (let [java-bin (java-binary opt)
+        genied-sh (daemon-sh opt)
         genied-jar (or (daemon-jar opt) (source-jar))
-        [command command-opt] (genied-command opt java-bin genied-jar)]
+        [command command-opt] (genied-command opt genied-sh java-bin genied-jar)]
     (if command
       (do
         (debug "java binary:" java-bin)
@@ -830,17 +870,27 @@
 (defn admin-restart-daemon!
   "Restart the daemon process on given port."
   [client-opt]
-  (let [admin-session (connect-nrepl client-opt)
-        daemon-opt (admin-get-daemon-opt admin-session)]
-    (admin-stop-daemon! client-opt)
-    (println "Wait 3 seconds...")
-    (Thread/sleep 3000)
-    (admin-start-daemon! daemon-opt)))
+  (admin-stop-daemon! client-opt)
+  (println "Wait 3 seconds...")
+  (Thread/sleep 3000)
+  (admin-start-daemon! client-opt))
+
+#_(defn admin-restart-daemon!
+    "Restart the daemon process on given port."
+    [client-opt]
+    (let [admin-session (connect-nrepl client-opt)
+          ;; daemon-opt (admin-get-daemon-opt admin-session)
+          ]
+      (admin-stop-daemon! client-opt)
+      (println "Wait 3 seconds...")
+      (Thread/sleep 3000)
+      #_(admin-start-daemon! daemon-opt)
+      (admin-start-daemon! client-opt)))
 
 (defn admin-command!
   "Perform an admin command instead of running a script"
   [{:keys [list-sessions kill-sessions start-daemon
-           stop-daemon restart-daemon get-daemon-opt] :as opt} _args]
+           stop-daemon restart-daemon] :as opt} _args]
   (cond list-sessions
         (admin-list-sessions opt)
         kill-sessions
@@ -851,8 +901,8 @@
         (admin-start-daemon! opt)
         restart-daemon
         (admin-restart-daemon! opt)
-        get-daemon-opt
-        (admin-get-daemon-opt opt)
+        ;; get-daemon-opt
+        ;; (admin-get-daemon-opt opt)
         :else
         (warn "Unknown admin command: " opt)))
 
